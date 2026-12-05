@@ -42,6 +42,29 @@ something you had set up.
 
 ---
 
+## 1.0.4
+
+**Using a hotkey no longer opens another app's Start menu.** Apps that replace
+the Start menu, such as RustyFiles, watch the Windows key with their own keyboard
+hook and open their menu when Win is pressed and released with nothing in
+between. Mullion keeps the letter of a hotkey to itself, so to those apps every
+Win+letter looked like a lone press of Win, and letting go of Win opened their
+menu. The keypress Mullion already sent to keep the Windows Start menu shut
+did not help them either, because some ignore key presses that other programs
+send.
+
+Now, when you let go of Win after a hotkey, Mullion swallows that release and
+sends a replacement: a press of an unused key, then the Win release itself. An
+app that ignores sent keys never sees Win let go, and one that reads them sees a
+key pressed first, so neither opens its menu. Windows still receives the release,
+so Win is never left stuck down. Pressing Win on its own, and Windows' own Win
+shortcuts, work exactly as before.
+
+This is part of the recommended "Suppress with a dummy keypress" setting, so
+there is nothing to change.
+
+---
+
 ## 1.0.3
 
 **Filling a whole display now maximizes the window.** Sending a window to a zone
