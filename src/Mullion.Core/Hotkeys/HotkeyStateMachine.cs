@@ -37,6 +37,23 @@ public enum HookAction
     /// does not open the Start menu when it is released.
     /// </summary>
     InjectDummyKey = 2,
+
+    /// <summary>
+    /// The Win key-up being swallowed is to be replaced: inject a mask keypress
+    /// and then a Win key-up of the same key, both tagged as our own.
+    /// <para>
+    /// The shell is not the only thing watching for a lone Win press. Start-menu
+    /// replacements install their own hook and decide for themselves, and the
+    /// letter of the chord never reaches them because it was swallowed here.
+    /// The dummy key sent with the chord is not always enough either: one that
+    /// ignores injected input, or ignores VK 0xFF, still sees Win go down and
+    /// come up with nothing between and opens its menu. Replacing the release
+    /// covers both: one that ignores injected input never sees Win come up at
+    /// all, and one that reads it sees a key pressed before it does. Windows
+    /// still gets a key-up, so Win is never left held down.
+    /// </para>
+    /// </summary>
+    ReplaceWinRelease = 4,
 }
 
 /// <summary>What a matched chord should do.</summary>
@@ -52,7 +69,10 @@ public enum WinKeySuppression
     /// <summary>Let the Start menu open. Only useful for diagnosis.</summary>
     None,
 
-    /// <summary>Inject VK 0xFF so the shell sees the Win press as modified.</summary>
+    /// <summary>
+    /// Inject VK 0xFF so the shell sees the Win press as modified, and replace
+    /// the Win release with a masked one so other Win-key hooks do too.
+    /// </summary>
     DummyKey,
 
     /// <summary>Swallow the Win key-up entirely.</summary>
@@ -268,6 +288,8 @@ public sealed class HotkeyStateMachine(
                         _winConsumed = false;
                         if (Suppression == WinKeySuppression.SwallowKeyUp)
                             return new HookDecision(HookAction.Swallow);
+                        if (Suppression == WinKeySuppression.DummyKey)
+                            return new HookDecision(HookAction.Swallow | HookAction.ReplaceWinRelease);
                     }
                 }
             }

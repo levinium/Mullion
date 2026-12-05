@@ -49,6 +49,13 @@ public sealed class LowLevelKeyboardHook : IDisposable
 
     private readonly INPUT[] _dummyInput = new INPUT[2];
 
+    /// <summary>
+    /// Mask key down, mask key up, Win key-up - the replacement for a Win
+    /// release that is swallowed. Built once; only the Win key's own codes are
+    /// filled in per use, so the hot path never allocates.
+    /// </summary>
+    private readonly INPUT[] _winReleaseInput = new INPUT[3];
+
     private Thread? _thread;
     private uint _threadId;
     private nint _hook;
@@ -83,6 +90,28 @@ public sealed class LowLevelKeyboardHook : IDisposable
 
         _dummyInput[1] = _dummyInput[0];
         _dummyInput[1].u.ki.dwFlags = Hooks.KEYEVENTF_KEYUP;
+
+        _winReleaseInput[0] = _dummyInput[0];
+        _winReleaseInput[0].u.ki.wVk = Hooks.VK_MASK;
+        _winReleaseInput[1] = _winReleaseInput[0];
+        _winReleaseInput[1].u.ki.dwFlags = Hooks.KEYEVENTF_KEYUP;
+        _winReleaseInput[2] = _dummyInput[1];
+    }
+
+    /// <summary>
+    /// Send the masked replacement for the Win key-up just swallowed, as the
+    /// same key - left or right, with its own scan code - so the keyboard state
+    /// Windows keeps ends up exactly where the real release would have left it.
+    /// </summary>
+    private void SendMaskedWinRelease(in KBDLLHOOKSTRUCT kb)
+    {
+        ref var up = ref _winReleaseInput[2].u.ki;
+        up.wVk = (ushort)kb.vkCode;
+        up.wScan = (ushort)kb.scanCode;
+        up.dwFlags = Hooks.KEYEVENTF_KEYUP
+            | ((kb.flags & Hooks.LLKHF_EXTENDED) != 0 ? Hooks.KEYEVENTF_EXTENDEDKEY : 0);
+
+        Hooks.SendInput(3, _winReleaseInput, Marshal.SizeOf<INPUT>());
     }
 
     public ChannelReader<HotkeyAction> Actions => _queue.Reader;
@@ -231,6 +260,9 @@ public sealed class LowLevelKeyboardHook : IDisposable
 
             if ((decision.Action & HookAction.InjectDummyKey) != 0)
                 Hooks.SendInput(2, _dummyInput, Marshal.SizeOf<INPUT>());
+
+            if ((decision.Action & HookAction.ReplaceWinRelease) != 0)
+                SendMaskedWinRelease(in kb);
 
             if (decision.Fire is not null) _queue.Writer.TryWrite(decision.Fire);
 

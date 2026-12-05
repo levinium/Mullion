@@ -72,7 +72,16 @@ internal static partial class Hooks
     internal const uint LLKHF_UP = 0x80;
 
     internal const uint INPUT_KEYBOARD = 1;
+    internal const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     internal const uint KEYEVENTF_KEYUP = 0x0002;
+
+    /// <summary>
+    /// An unassigned virtual-key code, pressed in front of the replacement Win
+    /// key-up. Unassigned rather than VK 0xFF: a Win-key hook that skips 0xFF as
+    /// "no key" still counts this one, and it produces no text and no command.
+    /// It is the same mask key AutoHotkey uses for the same job.
+    /// </summary>
+    internal const ushort VK_MASK = 0xE8;
 
     /// <summary>
     /// VK__none_ - a key that produces no text and maps to no command, but which

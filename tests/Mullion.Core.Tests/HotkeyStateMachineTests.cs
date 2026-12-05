@@ -62,7 +62,86 @@ public class HotkeyStateMachineTests
         // The key-up must be swallowed too, or an orphan reaches the focused app.
         sm.Process(Up(ScanA, VkA)).Action.ShouldBe(HookAction.Swallow);
 
-        // With the dummy key already injected the Win key-up passes through.
+        // The real Win key-up is swallowed and replaced with a masked one, so a
+        // Start-menu replacement hooking the keyboard does not see a lone Win.
+        sm.Process(Up(0, VkLWin)).Action
+            .ShouldBe(HookAction.Swallow | HookAction.ReplaceWinRelease);
+    }
+
+    [Fact]
+    public void ALoneWinPressIsLeftAlone()
+    {
+        var sm = Machine();
+
+        // No hotkey fired, so this is someone opening the Start menu on purpose.
+        sm.Process(Down(0, VkLWin)).Action.ShouldBe(HookAction.PassThrough);
+        sm.Process(Up(0, VkLWin)).Action.ShouldBe(HookAction.PassThrough);
+    }
+
+    [Fact]
+    public void WinWithAnUnboundKeyIsLeftAlone()
+    {
+        var sm = Machine();
+
+        // Win+E belongs to Windows; Mullion swallowed nothing, so it replaces nothing.
+        sm.Process(Down(0, VkLWin));
+        sm.Process(Down(0x12, 0x45)).Action.ShouldBe(HookAction.PassThrough);
+        sm.Process(Up(0x12, 0x45));
+        sm.Process(Up(0, VkLWin)).Action.ShouldBe(HookAction.PassThrough);
+    }
+
+    [Fact]
+    public void OnlyTheReleaseAfterAHotkeyIsReplaced()
+    {
+        var sm = Machine();
+
+        sm.Process(Down(0, VkLWin));
+        sm.Process(Down(ScanA, VkA));
+        sm.Process(Up(ScanA, VkA));
+        sm.Process(Up(0, VkLWin)).Action.HasFlag(HookAction.ReplaceWinRelease).ShouldBeTrue();
+
+        // The next, plain press must not inherit the last one's replacement.
+        sm.Process(Down(0, VkLWin));
+        sm.Process(Up(0, VkLWin)).Action.ShouldBe(HookAction.PassThrough);
+    }
+
+    [Fact]
+    public void TheRightWinKeyIsReplacedToo()
+    {
+        const ushort vkRWin = 0x5C;
+        var sm = Machine();
+
+        sm.Process(Down(0, vkRWin));
+        sm.Process(Down(ScanA, VkA)).Fire!.Id.ShouldBe("zone-a");
+        sm.Process(Up(ScanA, VkA));
+        sm.Process(Up(0, vkRWin)).Action
+            .ShouldBe(HookAction.Swallow | HookAction.ReplaceWinRelease);
+    }
+
+    [Fact]
+    public void OurOwnReplacementReleasePassesThrough()
+    {
+        var sm = Machine();
+
+        sm.Process(Down(0, VkLWin));
+        sm.Process(Down(ScanA, VkA));
+        sm.Process(Up(ScanA, VkA));
+        sm.Process(Up(0, VkLWin));
+
+        // The injected key-up comes back through the hook tagged as ours, and
+        // must go on to Windows untouched, or Win would stay held down.
+        var injected = new KeyEvent(0, VkLWin, IsKeyUp: true, IsInjected: true, IsOurInjection: true, 0);
+        sm.Process(in injected).Action.ShouldBe(HookAction.PassThrough);
+    }
+
+    [Fact]
+    public void NoSuppressionModeReplacesNothing()
+    {
+        var sm = Machine(WinKeySuppression.None);
+
+        sm.Process(Down(0, VkLWin));
+        sm.Process(Down(ScanA, VkA));
+        sm.Process(Up(ScanA, VkA));
         sm.Process(Up(0, VkLWin)).Action.ShouldBe(HookAction.PassThrough);
     }
 
