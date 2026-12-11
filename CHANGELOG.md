@@ -42,6 +42,19 @@ something you had set up.
 
 ---
 
+## 1.0.5
+
+- Restarting the Windows shell — Explorer, or a replacement such as RustyFiles
+  restarting after an update — no longer leaves hotkeys and window placement
+  wrong until Mullion is restarted too. Mullion now notices the shell starting,
+  puts its keyboard hook back in front of the new shell's, and re-reads the
+  screens' usable areas.
+- Before every hotkey move, and when a drag-to-snap begins, the screens are
+  checked again, so a change nobody announced can no longer put windows in the
+  wrong place.
+- The log now records each screen's size and usable area, display changes, and
+  shell restarts, so a misplaced window can be explained afterwards.
+
 ## 1.0.4
 
 **Using a hotkey no longer opens another app's Start menu.** Apps that replace
