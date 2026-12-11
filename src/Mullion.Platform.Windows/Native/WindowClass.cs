@@ -108,4 +108,15 @@ internal static partial class WindowClass
     [LibraryImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool SetForegroundWindow(nint hwnd);
+
+    [LibraryImport("user32.dll", SetLastError = true, EntryPoint = "RegisterWindowMessageW",
+        StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial uint RegisterWindowMessage(string name);
+
+    /// <summary>Lets a lower-integrity process reach one of our windows with this message.</summary>
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool ChangeWindowMessageFilterEx(nint hwnd, uint message, uint action, nint changeFilterStruct);
+
+    internal const uint MSGFLT_ALLOW = 1;
 }

@@ -336,6 +336,17 @@ public sealed class LowLevelKeyboardHook : IDisposable
 
     private const uint WatchdogRehook = WindowClass.WM_APP + 3;
 
+    /// <summary>
+    /// Reinstall the hook now, putting it at the front of the chain again.
+    /// <para>
+    /// Windows calls the most recently installed low-level hook first. A
+    /// program that starts after us - a shell restarting, typically - gets to
+    /// see every Win chord before we do, and the watchdog would not notice:
+    /// our callback still runs, it is merely second.
+    /// </para>
+    /// </summary>
+    public void Rearm() => Post(WatchdogRehook);
+
     private void Post(uint message)
     {
         if (_threadId != 0) WindowClass.PostThreadMessage(_threadId, message, 0, 0);

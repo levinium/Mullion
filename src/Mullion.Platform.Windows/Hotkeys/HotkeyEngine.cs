@@ -57,6 +57,26 @@ public sealed class HotkeyEngine : IDisposable
     public HookHealth Health => _hook.GetHealth();
 
     /// <summary>
+    /// Called on the executor thread just before a zone move, so the owner can
+    /// re-read the displays and <see cref="Apply"/> again if they changed
+    /// without anyone saying so. The zone is looked up after it returns.
+    /// <para>
+    /// The rectangles are worked out once, at Apply, from the work areas of
+    /// that moment. A shell that gives its reserved strip back and takes it
+    /// again without broadcasting the change leaves them describing a screen
+    /// that is no longer there, and nothing else would ever correct them.
+    /// </para>
+    /// </summary>
+    public Action? BeforeMove { get; set; }
+
+    /// <summary>Put the keyboard hook back at the front of the chain.</summary>
+    public void Rearm()
+    {
+        _hook.Rearm();
+        Resync();
+    }
+
+    /// <summary>
     /// Stand down while something is running fullscreen. Default true, matching
     /// the config default - which previously claimed this behavior without
     /// implementing it.
@@ -221,6 +241,9 @@ public sealed class HotkeyEngine : IDisposable
                         : "Nothing eligible to minimize.");
                     continue;
                 }
+
+                try { BeforeMove?.Invoke(); }
+                catch (Exception e) { Diagnostic?.Invoke($"Display re-check failed: {e.GetType().Name}: {e.Message}"); }
 
                 if (!_zones.TryGetValue(action.Id, out var zone)) continue;
 

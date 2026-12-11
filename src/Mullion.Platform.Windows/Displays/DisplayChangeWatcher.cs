@@ -54,6 +54,22 @@ public sealed class DisplayChangeWatcher : IDisposable
     /// <summary>Every relevant message as it arrives, before debouncing. Diagnostics only.</summary>
     public event Action<string>? MessageObserved;
 
+    /// <summary>
+    /// Raised on a threadpool thread, debounced, when a shell (Explorer, or a
+    /// replacement such as RustyFiles) has started or restarted.
+    /// <para>
+    /// A restarted shell is a new process with a new keyboard hook, which
+    /// Windows asks before ours; and on its way down and back up it may hand
+    /// the screen space its taskbar or dock reserves back and claim it again
+    /// without announcing either. Both leave a running Mullion out of date, and
+    /// both looked from the outside like "restart Mullion and it works again".
+    /// </para>
+    /// </summary>
+    public event Action? ShellRestarted;
+
+    private uint _taskbarCreated;
+    private Timer? _shellTimer;
+
     /// <summary>The watcher window handle, so a caller can confirm it was created.</summary>
     public nint Handle => _hwnd;
 
@@ -85,6 +101,14 @@ public sealed class DisplayChangeWatcher : IDisposable
                 0, 0, 0, 0, 0,
                 0, 0, wc.hInstance, 0);
 
+            // Every shell broadcasts this to top-level windows when its taskbar
+            // comes up - so tray icons can re-add themselves - and RustyFiles
+            // sends it too. Allowed through explicitly because an elevated
+            // Mullion would otherwise never hear it from an unelevated shell.
+            _taskbarCreated = WindowClass.RegisterWindowMessage("TaskbarCreated");
+            if (_taskbarCreated != 0 && _hwnd != 0)
+                WindowClass.ChangeWindowMessageFilterEx(_hwnd, _taskbarCreated, WindowClass.MSGFLT_ALLOW, 0);
+
             _ready.Set();
 
             while (WindowClass.GetMessage(out var msg, 0, 0, 0) > 0)
@@ -101,6 +125,21 @@ public sealed class DisplayChangeWatcher : IDisposable
 
     private nint WndProc(nint hwnd, uint msg, nint wParam, nint lParam)
     {
+        if (_taskbarCreated != 0 && msg == _taskbarCreated)
+        {
+            MessageObserved?.Invoke("TaskbarCreated (a shell started)");
+
+            // A shell coming up sends it more than once, and its dock may still
+            // be claiming screen space; one notification after it settles.
+            _shellTimer?.Dispose();
+            _shellTimer = new Timer(_ => ShellRestarted?.Invoke(), null, _debounce, Timeout.InfiniteTimeSpan);
+
+            // Displays too: whatever the shell did to the work area on the way
+            // down and up may not have been announced.
+            Debounce();
+            return WindowClass.DefWindowProc(hwnd, msg, wParam, lParam);
+        }
+
         var relevant = msg switch
         {
             WindowClass.WM_DISPLAYCHANGE => true,
@@ -137,6 +176,8 @@ public sealed class DisplayChangeWatcher : IDisposable
     {
         _timer?.Dispose();
         _timer = null;
+        _shellTimer?.Dispose();
+        _shellTimer = null;
 
         if (_hwnd != 0)
         {

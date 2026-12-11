@@ -173,6 +173,14 @@ public sealed class WindowsAppHost : IAppHost, IWizardHost, ISettingsHost, IDisp
         // longer there.
         _watcher = new DisplayChangeWatcher();
         _watcher.Changed += OnDisplaysChanged;
+        _watcher.ShellRestarted += OnShellRestarted;
+
+        // The change messages above are a courtesy, not a guarantee: a shell
+        // replacement restarting can hand back and reclaim its strip of screen
+        // without sending any. Checked again before every hotkey move, which
+        // costs a millisecond and means a missed message can delay a correct
+        // placement by nothing at all.
+        _engine.BeforeMove = () => EnsureDisplaysCurrent("before a hotkey move");
 
         // Only meaningful while we are NOT elevated: that is the case where
         // keystrokes are hidden from us and the failure is otherwise silent.
@@ -306,6 +314,13 @@ public sealed class WindowsAppHost : IAppHost, IWizardHost, ISettingsHost, IDisp
         if (!_dragArmed)
         {
             _dragArmed = true;
+
+            // Once per gesture, at the moment the zones are first drawn: the
+            // same unannounced change that would misplace a hotkey move would
+            // otherwise draw - and drop into - zones of the wrong size.
+            try { EnsureDisplaysCurrent("when a drag armed"); }
+            catch (Exception e) { _log.Warn($"Display re-check failed: {e.GetType().Name}: {e.Message}"); }
+
             _dropTargets = _layout is null ? [] : DropTargets.Build(_layout, _displays);
         }
 
@@ -406,9 +421,69 @@ public sealed class WindowsAppHost : IAppHost, IWizardHost, ISettingsHost, IDisp
         if (current.Count == 0) return;
 
         var signature = TopologyFingerprint.GeometrySignature(current);
-        if (signature == _lastFingerprint) return;
+        if (signature == Volatile.Read(ref _lastFingerprint))
+        {
+            _log.Info("Display change announced; arrangement and work areas unchanged.");
+            return;
+        }
+
+        _log.Info("Display change announced; re-reading displays.");
 
         Dispatcher.UIThread.Post(() =>
+        {
+            Rescan();
+            _lastAction = $"Displays changed — {_displays.Count} connected, layout reapplied.";
+            StateChanged?.Invoke();
+        });
+    }
+
+    /// <summary>
+    /// A shell has started - after a crash, an update, or by hand. Put the hook
+    /// back in front of the new shell's, and look at the screens again once
+    /// its dock has had time to claim its space.
+    /// </summary>
+    private void OnShellRestarted()
+    {
+        if (Simulated is not null) return;
+
+        _log.Info("A shell started (TaskbarCreated); re-arming the keyboard hook and re-checking displays.");
+        _engine?.Rearm();
+
+        // A dock that reserves its strip only after it has finished starting
+        // may do so after the broadcast, and quietly; looked at again a little
+        // later rather than relying on the move-time check alone, so the zones
+        // shown in the window are right too.
+        _ = Task.Run(async () =>
+        {
+            foreach (var delay in ShellSettleChecks)
+            {
+                await Task.Delay(delay);
+                try { EnsureDisplaysCurrent("after a shell restart"); }
+                catch (Exception e) { _log.Warn($"Display re-check failed: {e.GetType().Name}: {e.Message}"); }
+            }
+        });
+    }
+
+    private static readonly TimeSpan[] ShellSettleChecks =
+        [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(10)];
+
+    /// <summary>
+    /// Re-read the displays and rescan if anything that decides where a zone
+    /// lands has changed since the last scan. Safe from any thread; the rescan
+    /// itself runs on the UI thread, and this waits for it.
+    /// </summary>
+    private void EnsureDisplaysCurrent(string when)
+    {
+        if (Simulated is not null) return;
+
+        var current = _displayProvider.GetDisplays();
+        if (current.Count == 0) return;
+
+        if (TopologyFingerprint.GeometrySignature(current) == Volatile.Read(ref _lastFingerprint)) return;
+
+        _log.Info($"Displays changed without notice (seen {when}); re-reading displays.");
+
+        Dispatcher.UIThread.Invoke(() =>
         {
             Rescan();
             _lastAction = $"Displays changed — {_displays.Count} connected, layout reapplied.";
@@ -420,6 +495,13 @@ public sealed class WindowsAppHost : IAppHost, IWizardHost, ISettingsHost, IDisp
     {
         _displays = _displayProvider.GetDisplays();
 
+        // Recorded every time, because "the zones were the wrong size" can only
+        // be explained afterwards by knowing what the screens looked like.
+        _log.Info("Displays: " + (_displays.Count == 0
+            ? "none"
+            : string.Join("; ", _displays.Select(d =>
+                $"{d.StableKey} {d.Bounds} work {d.WorkArea}{(d.IsPrimary ? " primary" : "")}"))));
+
         // The states that were undoable describe monitors that may no longer
         // be attached, and undoing onto them would apply a layout for a desk
         // that is not there. An open edit session goes the same way, and is
@@ -428,7 +510,7 @@ public sealed class WindowsAppHost : IAppHost, IWizardHost, ISettingsHost, IDisp
         _history.Reset(Now);
         if (_displays.Count == 0) return;
 
-        _lastFingerprint = TopologyFingerprint.GeometrySignature(_displays);
+        Volatile.Write(ref _lastFingerprint, TopologyFingerprint.GeometrySignature(_displays));
 
         // Simulation always shows what a FIRST launch would produce. Matching a
         // stored profile would show a customized layout instead, which is the
